@@ -1,0 +1,273 @@
+const video = document.getElementById('video');
+const canvas = document.getElementById('overlay');
+const ctx = canvas.getContext('2d');
+const startBtn = document.getElementById('start-btn');
+const emptyState = document.getElementById('empty-state');
+const statusPill = document.getElementById('status-pill');
+const gestureDisplay = document.getElementById('gesture-display');
+const confidenceText = document.getElementById('confidence');
+const clearBtn = document.getElementById('clear-btn');
+const savedList = document.getElementById('saved-list');
+const signNameInput = document.getElementById('sign-name');
+const saveSignBtn = document.getElementById('save-sign-btn');
+const saveStatus = document.getElementById('save-status');
+
+let cameraActive = false;
+let recognitionLoopActive = false;
+let lastPrediction = '';
+let lastConfidence = 0;
+
+const storedSigns = JSON.parse(localStorage.getItem('sign-samples') || '[]');
+const processingCanvas = document.createElement('canvas');
+const processingCtx = processingCanvas.getContext('2d');
+
+function setStatus(message, tone = 'default') {
+  statusPill.textContent = message;
+  statusPill.style.color = tone === 'accent' ? '#5ee7d7' : tone === 'warning' ? '#fbbf24' : '#f8fbff';
+  statusPill.style.background = tone === 'accent' ? 'rgba(94,231,215,0.12)' : tone === 'warning' ? 'rgba(251,191,36,0.14)' : 'rgba(255,255,255,0.08)';
+}
+
+function resizeCanvas() {
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+}
+
+function drawGuide() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!canvas.width || !canvas.height) return;
+
+  ctx.save();
+  ctx.strokeStyle = '#5ee7d7';
+  ctx.setLineDash([8, 6]);
+  ctx.lineWidth = 2;
+
+  const insetX = canvas.width * 0.12;
+  const insetY = canvas.height * 0.1;
+  const boxWidth = canvas.width - insetX * 2;
+  const boxHeight = canvas.height - insetY * 2;
+
+  ctx.strokeRect(insetX, insetY, boxWidth, boxHeight);
+  ctx.font = '16px Inter, sans-serif';
+  ctx.fillStyle = 'rgba(248, 251, 255, 0.8)';
+  ctx.fillText('Show a saved sign here', insetX, insetY - 12);
+  ctx.restore();
+}
+
+function extractFeaturesFromFrame(source, width = 64, height = 48) {
+  processingCanvas.width = width;
+  processingCanvas.height = height;
+  processingCtx.drawImage(source, 0, 0, width, height);
+
+  const { data } = processingCtx.getImageData(0, 0, width, height);
+  const features = [];
+  const cell = 8;
+
+  for (let y = 0; y < height; y += cell) {
+    for (let x = 0; x < width; x += cell) {
+      let sum = 0;
+      let count = 0;
+
+      for (let py = 0; py < cell && y + py < height; py += 1) {
+        for (let px = 0; px < cell && x + px < width; px += 1) {
+          const index = ((y + py) * width + (x + px)) * 4;
+          const gray = (data[index] + data[index + 1] + data[index + 2]) / 3;
+          sum += gray;
+          count += 1;
+        }
+      }
+
+      features.push(sum / (count || 1) / 255);
+    }
+  }
+
+  return features;
+}
+
+function cosineSimilarity(a, b) {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+
+  for (let i = 0; i < a.length; i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+
+  if (!normA || !normB) {
+    return 0;
+  }
+
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+function captureFrameToDataUrl(width = 320, height = 240) {
+  processingCanvas.width = width;
+  processingCanvas.height = height;
+  processingCtx.drawImage(video, 0, 0, width, height);
+  return processingCanvas.toDataURL('image/png');
+}
+
+function renderSavedSigns() {
+  if (!storedSigns.length) {
+    savedList.innerHTML = '<div class="saved-item">No signs saved yet. Use the training panel above.</div>';
+    return;
+  }
+
+  savedList.innerHTML = storedSigns
+    .slice(-8)
+    .reverse()
+    .map((entry) => `
+      <div class="saved-item">
+        <div class="saved-thumb-wrap">
+          <img class="saved-thumb" src="${entry.imageDataUrl}" alt="${entry.name}" />
+        </div>
+        <div>
+          <strong>${entry.name}</strong>
+          <div>${entry.timestamp}</div>
+        </div>
+      </div>
+    `)
+    .join('');
+}
+
+function saveCurrentSign() {
+  const name = signNameInput.value.trim();
+
+  if (!name) {
+    saveStatus.textContent = 'Enter a name for the sign first.';
+    return;
+  }
+
+  if (!cameraActive || !video.videoWidth) {
+    saveStatus.textContent = 'Start the camera before saving a sample.';
+    return;
+  }
+
+  const features = extractFeaturesFromFrame(video);
+  const entry = {
+    name,
+    features,
+    imageDataUrl: captureFrameToDataUrl(),
+    timestamp: new Date().toLocaleString(),
+  };
+
+  storedSigns.push(entry);
+  localStorage.setItem('sign-samples', JSON.stringify(storedSigns));
+  renderSavedSigns();
+  signNameInput.value = '';
+  saveStatus.textContent = `Saved “${name}” for future recognition.`;
+  setStatus(`Saved ${name}`, 'accent');
+}
+
+function classifyFrame() {
+  if (!cameraActive || !video.videoWidth || !storedSigns.length) {
+    if (!storedSigns.length) {
+      gestureDisplay.textContent = 'Waiting for a sample';
+      confidenceText.textContent = 'Confidence: no sign saved yet';
+    }
+    return;
+  }
+
+  const currentFeatures = extractFeaturesFromFrame(video);
+  let bestMatch = null;
+
+  storedSigns.forEach((entry) => {
+    const similarity = cosineSimilarity(entry.features, currentFeatures);
+    if (!bestMatch || similarity > bestMatch.similarity) {
+      bestMatch = { similarity, entry };
+    }
+  });
+
+  const confidence = Math.round(Math.max(0, Math.min(1, bestMatch.similarity)) * 100);
+
+  if (bestMatch && bestMatch.similarity > 0.78) {
+    if (bestMatch.entry.name !== lastPrediction || confidence !== lastConfidence) {
+      lastPrediction = bestMatch.entry.name;
+      lastConfidence = confidence;
+      gestureDisplay.textContent = bestMatch.entry.name;
+      confidenceText.textContent = `Confidence: ${confidence}%`;
+      setStatus(`Recognized ${bestMatch.entry.name}`, 'accent');
+    }
+  } else {
+    if (lastPrediction !== 'Unknown sign' || confidence !== lastConfidence) {
+      lastPrediction = 'Unknown sign';
+      lastConfidence = confidence;
+      gestureDisplay.textContent = 'Unknown sign';
+      confidenceText.textContent = 'Confidence: not confident enough';
+      setStatus('Move the sign into the frame', 'warning');
+    }
+  }
+}
+
+function startRecognitionLoop() {
+  if (recognitionLoopActive) return;
+
+  recognitionLoopActive = true;
+  const tick = () => {
+    if (cameraActive) {
+      drawGuide();
+      classifyFrame();
+      window.requestAnimationFrame(tick);
+    } else {
+      recognitionLoopActive = false;
+    }
+  };
+
+  window.requestAnimationFrame(tick);
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('This browser does not support camera access.', 'warning');
+    return;
+  }
+
+  const isSecureContext = window.isSecureContext || window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+  if (!isSecureContext) {
+    setStatus('Open the page via http://localhost or https:// for camera access.', 'warning');
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user' },
+      audio: false,
+    });
+
+    video.srcObject = stream;
+    emptyState.style.display = 'none';
+    cameraActive = true;
+    setStatus('Camera active', 'accent');
+    startBtn.textContent = 'Camera running';
+    startBtn.disabled = true;
+    saveStatus.textContent = 'Camera is ready. Save a sign once the pose is clear.';
+    resizeCanvas();
+    startRecognitionLoop();
+  } catch (error) {
+    console.error(error);
+    setStatus('Camera access denied or blocked. Allow camera permission and try again.', 'warning');
+  }
+}
+
+renderSavedSigns();
+startBtn.addEventListener('click', startCamera);
+saveSignBtn.addEventListener('click', saveCurrentSign);
+signNameInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    saveCurrentSign();
+  }
+});
+
+clearBtn.addEventListener('click', () => {
+  storedSigns.length = 0;
+  localStorage.removeItem('sign-samples');
+  renderSavedSigns();
+  gestureDisplay.textContent = 'Waiting for a sample';
+  confidenceText.textContent = 'Confidence: no sign saved yet';
+  saveStatus.textContent = 'Saved signs were cleared.';
+});
+
+video.addEventListener('loadedmetadata', resizeCanvas);
+window.addEventListener('resize', resizeCanvas);
