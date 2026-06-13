@@ -55,11 +55,21 @@
           <section class="trainer-card">
             <h3>Train a Sign</h3>
             <p class="trainer-copy">
-              Capture the current frame, give it a name, and save it. Later, the
-              app will compare future camera frames to your stored signs.
+              Capture a batch of photos from the live camera, give it a name,
+              and save it once as a grouped sample.
             </p>
             <div class="trainer-form">
               <input id="sign-name" type="text" placeholder="Example: hello" maxlength="24" />
+              <select id="photo-count" aria-label="Photo count">
+                <option value="1">1 photo</option>
+                <option value="2">2 photos</option>
+                <option value="6">6 photos</option>
+                <option value="8">8 photos</option>
+                <option value="12">12 photos</option>
+                <option value="16">16 photos</option>
+                <option value="18">18 photos</option>
+                <option value="20">20 photos</option>
+              </select>
               <button id="save-sign-btn" class="secondary-btn">Save current sign</button>
             </div>
             <div class="mini-hint" id="save-status">Camera must be running before saving a sample.</div>

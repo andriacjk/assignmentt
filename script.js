@@ -10,6 +10,7 @@ const confidenceText = document.getElementById('confidence');
 const clearBtn = document.getElementById('clear-btn');
 const savedList = document.getElementById('saved-list');
 const signNameInput = document.getElementById('sign-name');
+const photoCountSelect = document.getElementById('photo-count');
 const saveSignBtn = document.getElementById('save-sign-btn');
 const saveStatus = document.getElementById('save-status');
 
@@ -111,6 +112,20 @@ function captureFrameToDataUrl(width = 320, height = 240) {
   return processingCanvas.toDataURL('image/png');
 }
 
+async function capturePhotoBatch(photoCount) {
+  const images = [];
+
+  for (let index = 0; index < photoCount; index += 1) {
+    images.push(captureFrameToDataUrl());
+
+    if (index < photoCount - 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 120));
+    }
+  }
+
+  return images;
+}
+
 function renderSavedSigns() {
   if (!storedSigns.length) {
     savedList.innerHTML = '<div class="saved-item">No signs saved yet. Use the training panel above.</div>';
@@ -127,6 +142,7 @@ function renderSavedSigns() {
         </div>
         <div class="saved-item-info">
           <strong>${entry.name}</strong>
+          <div>${entry.photoCount} photos saved</div>
           <div>${entry.timestamp}</div>
         </div>
         <button class="delete-sign-btn secondary-btn" data-index="${storedSigns.length - 1 - index}">Delete</button>
@@ -135,8 +151,9 @@ function renderSavedSigns() {
     .join('');
 }
 
-function saveCurrentSign() {
+async function saveCurrentSign() {
   const name = signNameInput.value.trim();
+  const photoCount = Number(photoCountSelect.value || 1);
 
   if (!name) {
     saveStatus.textContent = 'Enter a name for the sign first.';
@@ -148,11 +165,15 @@ function saveCurrentSign() {
     return;
   }
 
+  saveStatus.textContent = `Saving ${photoCount} photos for “${name}”...`;
+  const images = await capturePhotoBatch(photoCount);
   const features = extractFeaturesFromFrame(video);
   const entry = {
     name,
+    photoCount,
+    images,
     features,
-    imageDataUrl: captureFrameToDataUrl(),
+    imageDataUrl: images[0],
     timestamp: new Date().toLocaleString(),
   };
 
@@ -160,8 +181,9 @@ function saveCurrentSign() {
   localStorage.setItem('sign-samples', JSON.stringify(storedSigns));
   renderSavedSigns();
   signNameInput.value = '';
-  saveStatus.textContent = `Saved “${name}” for future recognition.`;
-  setStatus(`Saved ${name}`, 'accent');
+  photoCountSelect.value = '1';
+  saveStatus.textContent = `Saved “${name}” with ${photoCount} photos.`;
+  setStatus(`Saved ${name} (${photoCount} photos)`, 'accent');
 }
 
 function classifyFrame() {
@@ -289,6 +311,10 @@ signNameInput.addEventListener('keydown', (event) => {
     event.preventDefault();
     saveCurrentSign();
   }
+});
+
+photoCountSelect.addEventListener('change', () => {
+  saveStatus.textContent = `Will save ${photoCountSelect.value} photos on the next capture.`;
 });
 
 clearBtn.addEventListener('click', () => {

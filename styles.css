@@ -184,7 +184,21 @@ input {
   padding: 10px 14px;
 }
 
+select {
+  flex: 0 0 140px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+  padding: 10px 14px;
+}
+
 input:focus {
+  outline: 2px solid rgba(94, 231, 215, 0.3);
+  border-color: var(--accent);
+}
+
+select:focus {
   outline: 2px solid rgba(94, 231, 215, 0.3);
   border-color: var(--accent);
 }
