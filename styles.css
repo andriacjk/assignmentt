@@ -223,8 +223,19 @@ input:focus {
   border: 1px solid var(--line);
 }
 
+.saved-item-info {
+  flex: 1;
+  min-width: 0;
+}
+
 .saved-item strong {
   color: var(--accent);
+}
+
+.delete-sign-btn {
+  padding: 8px 10px;
+  font-size: 0.8rem;
+  flex-shrink: 0;
 }
 
 .saved-thumb-wrap {

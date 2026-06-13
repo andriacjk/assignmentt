@@ -2,6 +2,7 @@ const video = document.getElementById('video');
 const canvas = document.getElementById('overlay');
 const ctx = canvas.getContext('2d');
 const startBtn = document.getElementById('start-btn');
+const cameraToggleBtn = document.getElementById('camera-toggle-btn');
 const emptyState = document.getElementById('empty-state');
 const statusPill = document.getElementById('status-pill');
 const gestureDisplay = document.getElementById('gesture-display');
@@ -16,6 +17,8 @@ let cameraActive = false;
 let recognitionLoopActive = false;
 let lastPrediction = '';
 let lastConfidence = 0;
+let currentFacingMode = 'user';
+let activeStream = null;
 
 const storedSigns = JSON.parse(localStorage.getItem('sign-samples') || '[]');
 const processingCanvas = document.createElement('canvas');
@@ -117,15 +120,16 @@ function renderSavedSigns() {
   savedList.innerHTML = storedSigns
     .slice(-8)
     .reverse()
-    .map((entry) => `
+    .map((entry, index) => `
       <div class="saved-item">
         <div class="saved-thumb-wrap">
           <img class="saved-thumb" src="${entry.imageDataUrl}" alt="${entry.name}" />
         </div>
-        <div>
+        <div class="saved-item-info">
           <strong>${entry.name}</strong>
           <div>${entry.timestamp}</div>
         </div>
+        <button class="delete-sign-btn secondary-btn" data-index="${storedSigns.length - 1 - index}">Delete</button>
       </div>
     `)
     .join('');
@@ -230,17 +234,23 @@ async function startCamera() {
   }
 
   try {
+    if (activeStream) {
+      activeStream.getTracks().forEach((track) => track.stop());
+    }
+
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user' },
+      video: { facingMode: currentFacingMode },
       audio: false,
     });
 
+    activeStream = stream;
     video.srcObject = stream;
     emptyState.style.display = 'none';
     cameraActive = true;
     setStatus('Camera active', 'accent');
     startBtn.textContent = 'Camera running';
     startBtn.disabled = true;
+    cameraToggleBtn.disabled = false;
     saveStatus.textContent = 'Camera is ready. Save a sign once the pose is clear.';
     resizeCanvas();
     startRecognitionLoop();
@@ -250,8 +260,29 @@ async function startCamera() {
   }
 }
 
+function toggleCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus('This browser does not support camera switching.', 'warning');
+    return;
+  }
+
+  currentFacingMode = currentFacingMode === 'user' ? 'environment' : 'user';
+  cameraToggleBtn.textContent = currentFacingMode === 'user' ? 'Switch to Back Camera' : 'Switch to Front Camera';
+  startCamera();
+}
+
+function deleteSavedSign(index) {
+  if (index < 0 || index >= storedSigns.length) return;
+
+  storedSigns.splice(index, 1);
+  localStorage.setItem('sign-samples', JSON.stringify(storedSigns));
+  renderSavedSigns();
+  saveStatus.textContent = 'Deleted the selected sign sample.';
+}
+
 renderSavedSigns();
 startBtn.addEventListener('click', startCamera);
+cameraToggleBtn.addEventListener('click', toggleCamera);
 saveSignBtn.addEventListener('click', saveCurrentSign);
 signNameInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
@@ -267,6 +298,14 @@ clearBtn.addEventListener('click', () => {
   gestureDisplay.textContent = 'Waiting for a sample';
   confidenceText.textContent = 'Confidence: no sign saved yet';
   saveStatus.textContent = 'Saved signs were cleared.';
+});
+
+savedList.addEventListener('click', (event) => {
+  const deleteButton = event.target.closest('.delete-sign-btn');
+  if (!deleteButton) return;
+
+  const index = Number(deleteButton.dataset.index);
+  deleteSavedSign(index);
 });
 
 video.addEventListener('loadedmetadata', resizeCanvas);
